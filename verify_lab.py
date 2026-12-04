@@ -35,7 +35,8 @@ def series(rows):
 
 def audit_coverage(groups):
     gil = groups["task1"]
-    calibration = next(row for row in gil if "calibration_pilots" in row)
+    calibration = next((row for row in gil if "calibration_pilots" in row), None)
+    require(calibration is not None, "Task 1 is missing calibration evidence")
     require(calibration["workers"] == 1 and 720 <= calibration["wall_ns"] / 1e9 <= 900,
             "Task 1 calibration must complete in 720–900 seconds")
     physical = calibration["cpu_topology"]["physical"]
@@ -165,6 +166,32 @@ def print_results(rows, elapsed, log_directory):
     print("\nMedian Karp-Flatt by task, variant, and worker count")
     for (task, variant, workers), values in summaries.items():
         print(f"{task:<6} {variant:<15} p={workers}  {statistics.median(values): .5f}")
+    print("\nComparison at matched worker counts")
+    for workers in WORKERS[1:]:
+        threads = statistics.median(summaries["task1", "thread", workers])
+        processes = statistics.median(summaries["task1", "process", workers])
+        ipc = statistics.median(summaries["task2", "ipc", workers])
+        shared = statistics.median(summaries["task3", "shared", workers])
+        print(f"p={workers}  Thread e(p) {threads:.5f}; process e(p) {processes:.5f}; "
+              f"IPC e(p) {ipc:.5f}; shared e(p) {shared:.5f}")
+    print("p=8  Shared-memory alignment comparison")
+    for variant in ("shared", "shared_aligned"):
+        trials = [row for row in rows if row["variant"] == variant and row["workers"] == 8]
+        wall = statistics.median(row["wall_ns"] for row in trials) / 1e9
+        waiting = statistics.median(
+            statistics.mean(row["barrier_wait_ns_by_partition"]) for row in trials
+        ) / 1e9
+        print(f"     {variant:<15} median wall {wall:.3f}s, typical mean worker wait {waiting:.3f}s")
+    print("Mandelbrot scheduling")
+    for workers in (4, 8):
+        trials = [row for row in rows if row["task"] == "task4" and row["workers"] == workers]
+        fastest = min(trials, key=lambda row: row["wall_ns"])
+        print(f"p={workers}  Fastest regime: {fastest['variant']}")
+        for row in trials:
+            loads = list(row["iterations_by_pid"].values())
+            peak_to_average = max(loads) / (sum(loads) / workers)
+            print(f"     {row['variant']:<6} wall {row['wall_ns'] / 1e9:.3f}s, "
+                  f"peak / mean worker iterations {peak_to_average:.3f}")
     print("\nSHA-256 of verified raw logs")
     for task in range(1, 5):
         path = log_directory / f"task{task}.jsonl"
